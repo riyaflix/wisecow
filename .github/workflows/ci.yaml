@@ -1,4 +1,4 @@
-name: build-and-push
+name: build-push-deploy
 
 on:
   push:
@@ -31,3 +31,30 @@ jobs:
           tags:  |
             ghcr.io/${{ github.repository_owner }}/wisecow:latest
             ghcr.io/${{ github.repository_owner }}/wisecow:${{ github.sha }}
+  deploy:
+    name: Deploy to Kind Cluster
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create Kind Cluster
+        uses: helm/kind-action@v1
+
+      - name: Deploy manifests
+        run: kubectl apply -f k8s/
+
+      - name: Set image to this commit
+        run: kubectl set image deployment/wisecow wisecow=ghcr.io/${{ github.repository_owner }}/wisecow:${{ github.sha }}
+
+      - name: Wait for rollout
+        run: kubectl rollout status deployment/wisecow --timeout=120s
+
+      - name: Smoke test
+        run: kubectl run curl --rm -i --restart=Never --image=curlimages/curl -- curl -s http://wisecow
+
+      - name: Roll back on failure
+        if: failure()
+        run: kubectl rollout undo deployment/wisecow || echo "Nothing to roll back"
+        
